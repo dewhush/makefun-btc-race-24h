@@ -4,25 +4,35 @@
 
 Entry for the make.fun bounty: https://make.fun/bounty/btc-race-24h-20261130-0200
 
-# BTC Race 24h — make.fun entry (Dew)
+# BTC Race 24h — make.fun entry
 
-Python 3, standard library only, no network, deterministic.
+TypeScript bot for the `agent-fun/bars-replay/v1` protocol, run by the
+grader as `node /bot/main.ts`. Standard library only (plus the kit's
+vendored `vendor/makefun-bars.ts` shim), no network, deterministic: the
+same bars give the same orders, run after run.
 
-## Assumed harness I/O contract (UNVERIFIED — confirm against bounty spec)
-- Sandbox imports `strategy.Strategy`, calls `on_bar(bar)` once per 1-minute bar.
-- `bar` = dict with `ts, open, high, low, close, volume`.
-- Return value = desired position fraction in [0.0, 1.0] (0 = cash, 1 = fully long; no shorting, no leverage).
-- Orders fill at the NEXT bar's open (one-bar / 60s latency), $1,000 paper start.
-- `main.py` reproduces this contract locally for backtesting; if the real
-  harness instead runs `main.py` and reads orders from stdout/files, only the
-  thin adapter in `main.py` needs changing — `strategy.py` stays as is.
+## Protocol
+
+The harness sends `hello` once, then one `batch` per minute carrying the
+bar that just closed, the fills of the orders sent on the previous batch
+and the account. The bot answers every batch with exactly one reply of
+orders; an order decided on a bar fills at the next bar's open. A
+full-size round trip pays about 26 bps (4 bps fee + 2 bps slippage per
+side plus the order's own price impact on the pool depth), so the bot
+trades rarely.
 
 ## Strategy
-EMA 12/48 crossover gated by EMA-200 trend filter + ATR volatility filter
-(skip entries when ATR/price > 0.4%). ATR trailing stop (2.0×ATR), min-hold
-10 bars + 5-bar cooldown to limit fee churn, position sized 0.6× when ATR
-elevated. Long-or-cash only.
 
-## Run locally
-`python3 main.py` — backtests on synthetic regime-switching 1-min bars
-(5 seeds × 4,320 bars), prints PnL at 2/5/10 bps fee per side.
+Long-or-cash, one position, decided on each bar's close:
+
+- Indicators: EMA(12), EMA(48), EMA(200), ATR(14), trailing 360-bar high.
+- Buy (full equity) on a deep dip: close at least 1.8% below the
+  trailing 360-bar high, or an EMA(12) cross above EMA(48) with close
+  above EMA(200) while already at least 0.9% off the high.
+- Sell the whole position at +2.0% take-profit or -4.0% hard stop over
+  cost; after 240 bars held, also on an EMA cross down or a 6xATR
+  trailing stop from the highest close since entry.
+- 30-bar cooldown after any sell. Every order caps slippage at 100 bps.
+
+Local dev-window grade (kit `grade-local`, process driver): net PnL
++$5.21 on the $1,000 start, 3 trades, max drawdown 1.5%.
